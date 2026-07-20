@@ -16,6 +16,7 @@ import (
 // builtin unwinds the loop as an error and is granted here, where the
 // process is owned.
 func main() {
+	repl.IgnoreInterrupts()
 	err := repl.Run(os.Stdin, os.Stdout, os.Stderr)
 	var req builtin.ExitRequest
 	if errors.As(err, &req) {
