@@ -14,7 +14,9 @@ type Builtin func(argv []string, out, errOut io.Writer) error
 // shared signature do not earn a type hierarchy. If builtins ever need
 // state (aliases, shell options), that is the moment to reconsider.
 var registry = map[string]Builtin{
+	"cd":   cd,
 	"echo": echo,
+	"exit": exit,
 	"pwd":  pwd,
 }
 
