@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 
+	"github.com/AhmetSIRIM/learn-mini-shell/internal/builtin"
 	"github.com/AhmetSIRIM/learn-mini-shell/internal/parse"
 	"github.com/AhmetSIRIM/learn-mini-shell/internal/run"
 )
@@ -40,7 +41,9 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if len(tokens) == 0 {
 			continue
 		}
-		dispatch(tokens, in, out, errOut)
+		if err := dispatch(tokens, in, out, errOut); err != nil {
+			return err
+		}
 	}
 }
 
@@ -52,7 +55,25 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 //  line, so a child reading stdin from a pipe can miss it; real POSIX
 //  shells read non-seekable stdin byte by byte to avoid exactly this. Fine
 //  on a terminal, documented instead of fixed.
-func dispatch(argv []string, in io.Reader, out, errOut io.Writer) {
+// The only non-nil return is builtin.ExitRequest, which must unwind the
+// loop; every other failure is consumed here so the loop survives.
+func dispatch(argv []string, in io.Reader, out, errOut io.Writer) error {
+	// Builtins win before PATH is even consulted: POSIX precedence, and
+	// the only correct choice for cd (a child chdir evaporates with the
+	// child; macOS even ships an external /usr/bin/cd that "works" and
+	// changes nothing, exactly the bug this ordering prevents).
+	if b, ok := builtin.Lookup(argv[0]); ok {
+		err := b(argv, out, errOut)
+		var req builtin.ExitRequest
+		if errors.As(err, &req) {
+			return req
+		}
+		if err != nil {
+			fmt.Fprintf(errOut, "minish: %v\n", err)
+		}
+		return nil
+	}
+
 	err := run.External(argv, in, out, errOut)
 	var exitErr *exec.ExitError
 	switch {
@@ -67,4 +88,5 @@ func dispatch(argv []string, in io.Reader, out, errOut io.Writer) {
 	default:
 		fmt.Fprintf(errOut, "minish: %v\n", err)
 	}
+	return nil
 }
