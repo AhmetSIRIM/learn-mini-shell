@@ -51,6 +51,11 @@ func TestCdIntoMissingDirectoryFails(t *testing.T) {
 	var out strings.Builder
 	err := cdFn([]string{"cd", "/definitely/not/a/dir"}, &out, &out)
 	if err == nil {
-		t.Error("cd into a missing directory returned nil, want an error the repl can report")
+		t.Fatal("cd into a missing directory returned nil, want an error the repl can report")
+	}
+	// The user typed cd, not chdir; the diagnostic must speak the shell's
+	// vocabulary (sh says "cd: /x: No such file or directory").
+	if !strings.HasPrefix(err.Error(), "cd: /definitely/not/a/dir: ") {
+		t.Errorf("error = %q, want the cd: <path>: <reason> shape", err)
 	}
 }

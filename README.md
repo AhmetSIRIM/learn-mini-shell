@@ -49,6 +49,20 @@ operator); building pipes on a naive whitespace tokenizer ships a known bug.
 go run ./cmd/minish
 ```
 
+An example session showing everything the shell knows:
+
+```
+minish> echo "hello | world" > greeting.txt
+minish> cat < greeting.txt
+hello | world
+minish> cat greeting.txt | tr a-z A-Z | tr -d '|'
+HELLO  WORLD
+minish> cd /tmp
+minish> pwd
+/private/tmp
+minish> exit 0
+```
+
 ## Test
 
 ```sh
