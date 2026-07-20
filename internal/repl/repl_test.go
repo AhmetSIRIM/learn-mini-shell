@@ -47,6 +47,24 @@ func TestRunReportsUnknownCommandOnStderr(t *testing.T) {
 	}
 }
 
+func TestRunReportsUnterminatedQuoteAndKeepsGoing(t *testing.T) {
+	_, stderr := run(t, "echo \"unclosed\nnope\n")
+	if !strings.Contains(stderr, "unterminated") {
+		t.Errorf("stderr = %q, want an unterminated-quote diagnostic", stderr)
+	}
+	if !strings.Contains(stderr, "command not found: nope") {
+		t.Errorf("stderr = %q, want the loop to survive a parse error", stderr)
+	}
+}
+
+func TestRunTreatsQuotedWhitespaceAsOneArgument(t *testing.T) {
+	_, stderr := run(t, "\"definitely not\" a command\n")
+	want := "minish: command not found: definitely not\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q (quoted space must stay inside the token)", stderr, want)
+	}
+}
+
 func TestRunContinuesAfterUnknownCommand(t *testing.T) {
 	_, stderr := run(t, "nope-one\nnope-two\n")
 	if got, want := strings.Count(stderr, "command not found"), 2; got != want {
