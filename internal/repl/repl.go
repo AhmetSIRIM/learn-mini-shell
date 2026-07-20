@@ -41,12 +41,12 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if len(tokens) == 0 {
 			continue
 		}
-		cmd, err := parse.ParseCommand(tokens)
+		pipeline, err := parse.ParseLine(tokens)
 		if err != nil {
 			fmt.Fprintf(errOut, "minish: %v\n", err)
 			continue
 		}
-		if err := dispatch(cmd, in, out, errOut); err != nil {
+		if err := dispatch(pipeline, in, out, errOut); err != nil {
 			return err
 		}
 	}
@@ -64,7 +64,23 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 //  line, so a child reading stdin from a pipe can miss it; real POSIX
 //  shells read non-seekable stdin byte by byte to avoid exactly this. Fine
 //  on a terminal, documented instead of fixed.
-func dispatch(cmd parse.Command, in io.Reader, out, errOut io.Writer) error {
+func dispatch(pipeline []parse.Command, in io.Reader, out, errOut io.Writer) error {
+	// Builtins exist only OUTSIDE pipelines. Real shells run non-last
+	// pipeline stages in subshells, which is why `cd /tmp | cat` moves
+	// bash nowhere either; treating every stage as external approximates
+	// that with none of the machinery. `echo hi | cat` still works via
+	// /bin/echo, and `exit | cat` is command-not-found by design.
+	if len(pipeline) > 1 {
+		if err := run.Pipeline(pipeline, in, out, errOut); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				fmt.Fprintf(errOut, "minish: %v\n", err)
+			}
+		}
+		return nil
+	}
+
+	cmd := pipeline[0]
 	// Redirection is applied before choosing WHO runs the command, so
 	// builtins and externals honor it identically: `pwd > f` works because
 	// the builtin never learns its out is a file. This is the Unix idea in

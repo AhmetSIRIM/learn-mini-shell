@@ -168,6 +168,51 @@ func TestRunReportsMissingInputFileAndSurvives(t *testing.T) {
 	}
 }
 
+func TestRunEvaluatesAPipeline(t *testing.T) {
+	stdout, stderr := runShell(t, "echo hello | tr a-z A-Z\n")
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(stdout, "HELLO\n") {
+		t.Errorf("stdout = %q, want the pipeline's final output", stdout)
+	}
+}
+
+func TestRunPipelineWithRedirectsAtBothEnds(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("in.txt", []byte("b\na\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr := runShell(t, "sort < in.txt | tr a-z A-Z > out.txt\n")
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	data, err := os.ReadFile("out.txt")
+	if err != nil {
+		t.Fatalf("out.txt missing: %v", err)
+	}
+	if got, want := string(data), "A\nB\n"; got != want {
+		t.Errorf("out.txt = %q, want %q", got, want)
+	}
+}
+
+func TestRunReportsMissingPipelineStageAndSurvives(t *testing.T) {
+	_, stderr := runShell(t, "echo hi | definitely-not-a-command\nnope\n")
+	if !strings.Contains(stderr, "definitely-not-a-command") {
+		t.Errorf("stderr = %q, want the missing stage named", stderr)
+	}
+	if !strings.Contains(stderr, "command not found: nope") {
+		t.Errorf("stderr = %q, want the loop to survive a pipeline failure", stderr)
+	}
+}
+
+func TestRunBuiltinsAreNotAvailableInsidePipelines(t *testing.T) {
+	_, stderr := runShell(t, "exit | cat\n")
+	if !strings.Contains(stderr, "exit") {
+		t.Errorf("stderr = %q, want a diagnostic for exit inside a pipeline", stderr)
+	}
+}
+
 func TestRunExitBuiltinStopsTheLoopWithCode(t *testing.T) {
 	var out, errOut strings.Builder
 	err := Run(strings.NewReader("exit 5\necho after\n"), &out, &errOut)
