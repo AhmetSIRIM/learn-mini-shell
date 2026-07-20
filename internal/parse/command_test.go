@@ -82,7 +82,7 @@ func TestParseCommandRejectsBrokenSyntax(t *testing.T) {
 		{name: "redirect without target", line: "echo hi >"},
 		{name: "redirect target is an operator", line: "echo hi > >"},
 		{name: "redirect with no command", line: "> out.txt"},
-		{name: "pipe is not evaluable yet", line: "ls | wc"},
+		{name: "pipe must never reach ParseCommand", line: "ls | wc"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

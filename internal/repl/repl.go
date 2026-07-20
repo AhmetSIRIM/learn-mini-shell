@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 
 	"github.com/AhmetSIRIM/learn-mini-shell/internal/builtin"
@@ -42,12 +41,12 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if len(tokens) == 0 {
 			continue
 		}
-		cmd, err := parse.ParseCommand(tokens)
+		pipeline, err := parse.ParseLine(tokens)
 		if err != nil {
 			fmt.Fprintf(errOut, "minish: %v\n", err)
 			continue
 		}
-		if err := dispatch(cmd, in, out, errOut); err != nil {
+		if err := dispatch(pipeline, in, out, errOut); err != nil {
 			return err
 		}
 	}
@@ -65,13 +64,29 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 //  line, so a child reading stdin from a pipe can miss it; real POSIX
 //  shells read non-seekable stdin byte by byte to avoid exactly this. Fine
 //  on a terminal, documented instead of fixed.
-func dispatch(cmd parse.Command, in io.Reader, out, errOut io.Writer) error {
+func dispatch(pipeline []parse.Command, in io.Reader, out, errOut io.Writer) error {
+	// Builtins exist only OUTSIDE pipelines. Real shells run non-last
+	// pipeline stages in subshells, which is why `cd /tmp | cat` moves
+	// bash nowhere either; treating every stage as external approximates
+	// that with none of the machinery. `echo hi | cat` still works via
+	// /bin/echo, and `exit | cat` is command-not-found by design.
+	if len(pipeline) > 1 {
+		if err := run.Pipeline(pipeline, in, out, errOut); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				fmt.Fprintf(errOut, "minish: %v\n", err)
+			}
+		}
+		return nil
+	}
+
+	cmd := pipeline[0]
 	// Redirection is applied before choosing WHO runs the command, so
 	// builtins and externals honor it identically: `pwd > f` works because
 	// the builtin never learns its out is a file. This is the Unix idea in
 	// miniature: stdio is plumbing, the program does not care where it
 	// leads.
-	in, out, cleanup, err := applyRedirects(cmd, in, out)
+	in, out, cleanup, err := run.Stdio(cmd, in, out)
 	if err != nil {
 		fmt.Fprintf(errOut, "minish: %v\n", err)
 		return nil
@@ -110,45 +125,4 @@ func dispatch(cmd parse.Command, in io.Reader, out, errOut io.Writer) error {
 		fmt.Fprintf(errOut, "minish: %v\n", err)
 	}
 	return nil
-}
-
-// applyRedirects opens the files a Command asks for and returns the
-// effective stdio plus a cleanup that closes whatever was opened. The
-// parser only RECORDED the redirects; the evaluator performs them, so a
-// syntax-valid line with an unopenable file fails here, at run time, the
-// same split real shells have.
-//
-// 0644 and truncate-vs-append come straight from what `>` and `>>` mean
-// in sh; the umask trims the mode bits at creation.
-func applyRedirects(cmd parse.Command, in io.Reader, out io.Writer) (io.Reader, io.Writer, func(), error) {
-	var opened []*os.File
-	cleanup := func() {
-		for _, f := range opened {
-			f.Close()
-		}
-	}
-	if cmd.InPath != "" {
-		f, err := os.Open(cmd.InPath)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		opened = append(opened, f)
-		in = f
-	}
-	if cmd.OutPath != "" {
-		flags := os.O_WRONLY | os.O_CREATE
-		if cmd.AppendOut {
-			flags |= os.O_APPEND
-		} else {
-			flags |= os.O_TRUNC
-		}
-		f, err := os.OpenFile(cmd.OutPath, flags, 0o644)
-		if err != nil {
-			cleanup()
-			return nil, nil, nil, err
-		}
-		opened = append(opened, f)
-		out = f
-	}
-	return in, out, cleanup, nil
 }

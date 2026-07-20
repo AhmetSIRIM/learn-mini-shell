@@ -35,9 +35,9 @@ func ParseCommand(tokens []Token) (Command, error) {
 		}
 		switch tok.Text {
 		case "|":
-			// TODO: pipes; the tokenizer already emits the operator, the
-			//  evaluator cannot honor it yet.
-			return Command{}, fmt.Errorf("pipes are not supported")
+			// ParseLine owns pipe splitting; a | reaching this function is
+			// a caller bug surfaced loudly instead of mis-parsed quietly.
+			return Command{}, fmt.Errorf("syntax error: unexpected |")
 		case ">", ">>", "<":
 			if i+1 >= len(tokens) || tokens[i+1].Kind != TokenWord {
 				return Command{}, fmt.Errorf("syntax error: %s needs a file name", tok.Text)
