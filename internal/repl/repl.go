@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 
 	"github.com/AhmetSIRIM/learn-mini-shell/internal/builtin"
@@ -41,42 +42,43 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if len(tokens) == 0 {
 			continue
 		}
-		argv, ok := wordsOnly(tokens, errOut)
-		if !ok {
+		cmd, err := parse.ParseCommand(tokens)
+		if err != nil {
+			fmt.Fprintf(errOut, "minish: %v\n", err)
 			continue
 		}
-		if err := dispatch(argv, in, out, errOut); err != nil {
+		if err := dispatch(cmd, in, out, errOut); err != nil {
 			return err
 		}
 	}
 }
 
 // dispatch runs one parsed command and turns its failure into the right
-// user-facing message. The child shares the shell's stdin: in main that is
+// user-facing message. The only non-nil return is builtin.ExitRequest,
+// which must unwind the loop; every other failure is consumed here so the
+// loop survives.
+//
+// Unless redirected, the child shares the shell's stdin: in main that is
 // os.Stdin itself (an *os.File, inherited as a real fd, correct tty
 // behavior); in tests it is whatever reader drives the loop.
 // TODO (Assumption): the Scanner may have buffered input beyond the current
 //  line, so a child reading stdin from a pipe can miss it; real POSIX
 //  shells read non-seekable stdin byte by byte to avoid exactly this. Fine
 //  on a terminal, documented instead of fixed.
-// wordsOnly lowers tokens to a plain argv, rejecting operator tokens: the
-// tokenizer already recognizes shell syntax the evaluator cannot honor
-// yet, and pretending an unquoted > is an argument would corrupt data.
-func wordsOnly(tokens []parse.Token, errOut io.Writer) ([]string, bool) {
-	argv := make([]string, 0, len(tokens))
-	for _, tok := range tokens {
-		if tok.Kind == parse.TokenOp {
-			fmt.Fprintf(errOut, "minish: %s: operator not supported\n", tok.Text)
-			return nil, false
-		}
-		argv = append(argv, tok.Text)
+func dispatch(cmd parse.Command, in io.Reader, out, errOut io.Writer) error {
+	// Redirection is applied before choosing WHO runs the command, so
+	// builtins and externals honor it identically: `pwd > f` works because
+	// the builtin never learns its out is a file. This is the Unix idea in
+	// miniature: stdio is plumbing, the program does not care where it
+	// leads.
+	in, out, cleanup, err := applyRedirects(cmd, in, out)
+	if err != nil {
+		fmt.Fprintf(errOut, "minish: %v\n", err)
+		return nil
 	}
-	return argv, true
-}
+	defer cleanup()
 
-// The only non-nil return is builtin.ExitRequest, which must unwind the
-// loop; every other failure is consumed here so the loop survives.
-func dispatch(argv []string, in io.Reader, out, errOut io.Writer) error {
+	argv := cmd.Argv
 	// Builtins win before PATH is even consulted: POSIX precedence, and
 	// the only correct choice for cd (a child chdir evaporates with the
 	// child; macOS even ships an external /usr/bin/cd that "works" and
@@ -93,7 +95,7 @@ func dispatch(argv []string, in io.Reader, out, errOut io.Writer) error {
 		return nil
 	}
 
-	err := run.External(argv, in, out, errOut)
+	err = run.External(argv, in, out, errOut)
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -108,4 +110,45 @@ func dispatch(argv []string, in io.Reader, out, errOut io.Writer) error {
 		fmt.Fprintf(errOut, "minish: %v\n", err)
 	}
 	return nil
+}
+
+// applyRedirects opens the files a Command asks for and returns the
+// effective stdio plus a cleanup that closes whatever was opened. The
+// parser only RECORDED the redirects; the evaluator performs them, so a
+// syntax-valid line with an unopenable file fails here, at run time, the
+// same split real shells have.
+//
+// 0644 and truncate-vs-append come straight from what `>` and `>>` mean
+// in sh; the umask trims the mode bits at creation.
+func applyRedirects(cmd parse.Command, in io.Reader, out io.Writer) (io.Reader, io.Writer, func(), error) {
+	var opened []*os.File
+	cleanup := func() {
+		for _, f := range opened {
+			f.Close()
+		}
+	}
+	if cmd.InPath != "" {
+		f, err := os.Open(cmd.InPath)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		opened = append(opened, f)
+		in = f
+	}
+	if cmd.OutPath != "" {
+		flags := os.O_WRONLY | os.O_CREATE
+		if cmd.AppendOut {
+			flags |= os.O_APPEND
+		} else {
+			flags |= os.O_TRUNC
+		}
+		f, err := os.OpenFile(cmd.OutPath, flags, 0o644)
+		if err != nil {
+			cleanup()
+			return nil, nil, nil, err
+		}
+		opened = append(opened, f)
+		out = f
+	}
+	return in, out, cleanup, nil
 }

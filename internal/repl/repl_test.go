@@ -2,6 +2,7 @@ package repl
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,6 +101,73 @@ func TestRunContinuesAfterUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestRunRedirectsStdoutToFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	stdout, stderr := runShell(t, "echo hello > out.txt\n")
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if strings.Contains(stdout, "hello") {
+		t.Errorf("stdout = %q, want the output diverted away from the terminal", stdout)
+	}
+	data, err := os.ReadFile("out.txt")
+	if err != nil {
+		t.Fatalf("out.txt was not created: %v", err)
+	}
+	if got, want := string(data), "hello\n"; got != want {
+		t.Errorf("out.txt = %q, want %q", got, want)
+	}
+}
+
+func TestRunTruncatesOnPlainRedirectAndAppendsOnDouble(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runShell(t, "echo one > f.txt\necho two > f.txt\necho three >> f.txt\n")
+	data, err := os.ReadFile("f.txt")
+	if err != nil {
+		t.Fatalf("f.txt was not created: %v", err)
+	}
+	if got, want := string(data), "two\nthree\n"; got != want {
+		t.Errorf("f.txt = %q, want %q (> truncates, >> appends)", got, want)
+	}
+}
+
+func TestRunRedirectsFileToStdin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("in.txt", []byte("from a file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := runShell(t, "cat < in.txt\n")
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	if !strings.Contains(stdout, "from a file\n") {
+		t.Errorf("stdout = %q, want the file's content via the child's stdin", stdout)
+	}
+}
+
+func TestRunRedirectionAppliesToBuiltins(t *testing.T) {
+	t.Chdir(t.TempDir())
+	runShell(t, "pwd > where.txt\n")
+	data, err := os.ReadFile("where.txt")
+	if err != nil {
+		t.Fatalf("where.txt was not created: %v", err)
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		t.Error("where.txt is empty, want builtins to honor redirection like externals")
+	}
+}
+
+func TestRunReportsMissingInputFileAndSurvives(t *testing.T) {
+	t.Chdir(t.TempDir())
+	_, stderr := runShell(t, "cat < nope.txt\nnope-cmd\n")
+	if !strings.Contains(stderr, "nope.txt") {
+		t.Errorf("stderr = %q, want a diagnostic naming the missing file", stderr)
+	}
+	if !strings.Contains(stderr, "command not found: nope-cmd") {
+		t.Errorf("stderr = %q, want the loop to survive a redirect failure", stderr)
+	}
+}
+
 func TestRunExitBuiltinStopsTheLoopWithCode(t *testing.T) {
 	var out, errOut strings.Builder
 	err := Run(strings.NewReader("exit 5\necho after\n"), &out, &errOut)
@@ -144,4 +212,3 @@ func TestRunBuiltinEchoWinsOverExternalEcho(t *testing.T) {
 		t.Errorf("stdout = %q, stderr = %q; want the builtin to answer without PATH", stdout, stderr)
 	}
 }
-
