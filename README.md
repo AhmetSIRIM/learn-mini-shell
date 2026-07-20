@@ -69,6 +69,22 @@ minish> exit 0
 go test ./...
 ```
 
+## Known limitations
+
+Deliberate scope cuts, each marked with a TODO at the relevant site:
+
+- No job control: no process groups, no Ctrl-Z, fg, bg, or `&`.
+- No variables or expansion: `$VAR`, `$?`, globbing, and tilde do not exist.
+- No stderr redirection (`2>`, `2>&1`) and no fd duplication.
+- Pipeline status is last-stage only; no pipefail, no PIPESTATUS.
+- Builtins work only outside pipelines; stages are always externals.
+- Unterminated quotes are an error instead of a PS2 continuation prompt.
+- Lines cap at bufio.Scanner's 64KiB default.
+- The prompt prints even when stdin is not a terminal.
+
+The self-review chapter (final PR) discusses what a production shell
+would do about each.
+
 ## References
 
 - https://pkg.go.dev/os/exec
