@@ -41,7 +41,11 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if len(tokens) == 0 {
 			continue
 		}
-		if err := dispatch(tokens, in, out, errOut); err != nil {
+		argv, ok := wordsOnly(tokens, errOut)
+		if !ok {
+			continue
+		}
+		if err := dispatch(argv, in, out, errOut); err != nil {
 			return err
 		}
 	}
@@ -55,6 +59,21 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 //  line, so a child reading stdin from a pipe can miss it; real POSIX
 //  shells read non-seekable stdin byte by byte to avoid exactly this. Fine
 //  on a terminal, documented instead of fixed.
+// wordsOnly lowers tokens to a plain argv, rejecting operator tokens: the
+// tokenizer already recognizes shell syntax the evaluator cannot honor
+// yet, and pretending an unquoted > is an argument would corrupt data.
+func wordsOnly(tokens []parse.Token, errOut io.Writer) ([]string, bool) {
+	argv := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if tok.Kind == parse.TokenOp {
+			fmt.Fprintf(errOut, "minish: %s: operator not supported\n", tok.Text)
+			return nil, false
+		}
+		argv = append(argv, tok.Text)
+	}
+	return argv, true
+}
+
 // The only non-nil return is builtin.ExitRequest, which must unwind the
 // loop; every other failure is consumed here so the loop survives.
 func dispatch(argv []string, in io.Reader, out, errOut io.Writer) error {
