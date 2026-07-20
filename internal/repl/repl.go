@@ -27,7 +27,13 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if !scanner.Scan() {
 			return scanner.Err()
 		}
-		tokens := parse.Split(scanner.Text())
+		tokens, err := parse.Tokenize(scanner.Text())
+		if err != nil {
+			// Parse errors follow the same contract as failed commands:
+			// report on stderr, keep the loop alive.
+			fmt.Fprintf(errOut, "minish: %v\n", err)
+			continue
+		}
 		if len(tokens) == 0 {
 			continue
 		}
