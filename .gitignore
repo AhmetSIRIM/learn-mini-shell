@@ -1,0 +1,14 @@
+# Binaries and build output
+/minish
+*.exe
+*.test
+*.out
+
+# Coverage
+*.cover
+coverage.*
+
+# IDE
+.idea/
+.vscode/
+*.iml
