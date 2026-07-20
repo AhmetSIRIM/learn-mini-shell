@@ -12,24 +12,47 @@ import (
 // TODO: continuation prompts (PS2) as a deeper exercise.
 var ErrUnterminated = errors.New("unterminated quote or escape")
 
-// Tokenize splits a command line into tokens with POSIX-flavored quoting:
-// single quotes are fully literal, double quotes keep spaces but allow
-// backslash to escape a double quote or a backslash, and a bare backslash
-// escapes the next character.
+// TokenKind separates shell syntax from data. The split is decided HERE,
+// during tokenization, because only the tokenizer still knows whether a
+// character was quoted: a bare > is syntax, a quoted ">" is data, and
+// after this package returns they would otherwise be indistinguishable.
+type TokenKind int
+
+const (
+	// TokenWord is data: a command name, an argument, a redirect target.
+	TokenWord TokenKind = iota
+	// TokenOp is unquoted shell syntax: > >> < or |.
+	TokenOp
+)
+
+// Token is one lexical unit of a command line, quoting already resolved.
+type Token struct {
+	Text string
+	Kind TokenKind
+}
+
+// Tokenize splits a command line into typed tokens with POSIX-flavored
+// quoting: single quotes are fully literal, double quotes keep spaces but
+// allow backslash to escape a double quote or a backslash, and a bare
+// backslash escapes the next character.
 //
-// This is a hand-rolled state machine on purpose: quoting is THE lesson of
-// this milestone, and a lexer generator would hide it. The key insight for
-// later milestones: only this function may decide what is data and what is
-// an operator, because a quoted pipe character is data.
-//
-// Design choice worth studying: quoting is resolved here, so quote marks
-// never reach the caller. That means `echo "a"` and `echo a` are already
-// identical at this boundary, and empty quotes must still produce an empty
-// token (hasToken tracks that case, a plain strings.Builder cannot).
-func Tokenize(line string) ([]string, error) {
-	var tokens []string
+// Operators self-delimit like in a real shell lexer: `echo hi>out` splits
+// into three tokens without any whitespace, because an unquoted > ends
+// whatever word came before it. This is a hand-rolled state machine on
+// purpose: quote-aware operator detection is THE lesson of the tokenizer,
+// and a lexer generator would hide it.
+func Tokenize(line string) ([]Token, error) {
+	var tokens []Token
 	var current strings.Builder
-	hasToken := false
+	hasWord := false
+
+	flushWord := func() {
+		if hasWord {
+			tokens = append(tokens, Token{Text: current.String(), Kind: TokenWord})
+			current.Reset()
+			hasWord = false
+		}
+	}
 
 	const (
 		unquoted = iota
@@ -39,7 +62,9 @@ func Tokenize(line string) ([]string, error) {
 	state := unquoted
 	escaped := false
 
-	for _, r := range line {
+	runes := []rune(line)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
 		switch {
 		case escaped:
 			// Inside double quotes POSIX only lets backslash escape a few
@@ -66,30 +91,34 @@ func Tokenize(line string) ([]string, error) {
 			}
 		case r == '\\':
 			escaped = true
-			hasToken = true
+			hasWord = true
 		case r == '\'':
 			state = inSingle
-			hasToken = true
+			hasWord = true
 		case r == '"':
 			state = inDouble
-			hasToken = true
-		case r == ' ' || r == '\t':
-			if hasToken {
-				tokens = append(tokens, current.String())
-				current.Reset()
-				hasToken = false
+			hasWord = true
+		case r == '>' || r == '<' || r == '|':
+			// An unquoted operator terminates the word before it; that is
+			// what "self-delimiting" means and why no spaces are needed.
+			flushWord()
+			opText := string(r)
+			if r == '>' && i+1 < len(runes) && runes[i+1] == '>' {
+				opText = ">>"
+				i++
 			}
+			tokens = append(tokens, Token{Text: opText, Kind: TokenOp})
+		case r == ' ' || r == '\t':
+			flushWord()
 		default:
 			current.WriteRune(r)
-			hasToken = true
+			hasWord = true
 		}
 	}
 
 	if escaped || state != unquoted {
 		return nil, ErrUnterminated
 	}
-	if hasToken {
-		tokens = append(tokens, current.String())
-	}
+	flushWord()
 	return tokens, nil
 }
