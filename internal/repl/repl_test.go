@@ -1,8 +1,12 @@
 package repl
 
 import (
+	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/AhmetSIRIM/learn-mini-shell/internal/builtin"
 )
 
 // The REPL is tested through plain io.Reader/io.Writer seams instead of a
@@ -95,3 +99,49 @@ func TestRunContinuesAfterUnknownCommand(t *testing.T) {
 		t.Errorf("reported %d errors, want %d (loop must survive a failed command)", got, want)
 	}
 }
+
+func TestRunExitBuiltinStopsTheLoopWithCode(t *testing.T) {
+	var out, errOut strings.Builder
+	err := Run(strings.NewReader("exit 5\necho after\n"), &out, &errOut)
+	var req builtin.ExitRequest
+	if !errors.As(err, &req) {
+		t.Fatalf("Run error = %v, want an ExitRequest bubbling out of the loop", err)
+	}
+	if req.Code != 5 {
+		t.Errorf("Code = %d, want 5", req.Code)
+	}
+	if strings.Contains(out.String(), "after") {
+		t.Error("commands after exit still ran; exit must stop the loop immediately")
+	}
+}
+
+func TestRunCdBuiltinAffectsLaterCommands(t *testing.T) {
+	target := t.TempDir()
+	t.Chdir(t.TempDir())
+	stdout, stderr := runShell(t, "cd "+target+"\npwd\n")
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+	resolved, _ := filepath.EvalSymlinks(target)
+	if !strings.Contains(stdout, resolved) {
+		t.Errorf("stdout = %q, want pwd to report %q (cd must persist across the loop)", stdout, resolved)
+	}
+}
+
+func TestRunFailedCdIsReportedAndSurvived(t *testing.T) {
+	_, stderr := runShell(t, "cd /definitely/not/a/dir\nnope\n")
+	if !strings.Contains(stderr, "minish: ") || !strings.Contains(stderr, "command not found: nope") {
+		t.Errorf("stderr = %q, want a cd diagnostic followed by a living loop", stderr)
+	}
+}
+
+func TestRunBuiltinEchoWinsOverExternalEcho(t *testing.T) {
+	// PATH is emptied so an external echo cannot exist; if the builtin is
+	// not consulted first, this becomes command-not-found.
+	t.Setenv("PATH", "")
+	stdout, stderr := runShell(t, "echo builtin wins\n")
+	if !strings.Contains(stdout, "builtin wins\n") || stderr != "" {
+		t.Errorf("stdout = %q, stderr = %q; want the builtin to answer without PATH", stdout, stderr)
+	}
+}
+
