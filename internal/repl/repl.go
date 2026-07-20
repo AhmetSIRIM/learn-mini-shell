@@ -3,10 +3,13 @@ package repl
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 
 	"github.com/AhmetSIRIM/learn-mini-shell/internal/parse"
+	"github.com/AhmetSIRIM/learn-mini-shell/internal/run"
 )
 
 const prompt = "minish> "
@@ -37,9 +40,31 @@ func Run(in io.Reader, out, errOut io.Writer) error {
 		if len(tokens) == 0 {
 			continue
 		}
-		// Nothing can execute yet; milestones 3 and 4 fill this in with
-		// external commands and builtins. Until then every command "fails"
-		// the way an unknown command will keep failing forever.
-		fmt.Fprintf(errOut, "minish: command not found: %s\n", tokens[0])
+		dispatch(tokens, in, out, errOut)
+	}
+}
+
+// dispatch runs one parsed command and turns its failure into the right
+// user-facing message. The child shares the shell's stdin: in main that is
+// os.Stdin itself (an *os.File, inherited as a real fd, correct tty
+// behavior); in tests it is whatever reader drives the loop.
+// TODO (Assumption): the Scanner may have buffered input beyond the current
+//  line, so a child reading stdin from a pipe can miss it; real POSIX
+//  shells read non-seekable stdin byte by byte to avoid exactly this. Fine
+//  on a terminal, documented instead of fixed.
+func dispatch(argv []string, in io.Reader, out, errOut io.Writer) {
+	err := run.External(argv, in, out, errOut)
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		// Success says nothing; that silence is the Unix way.
+	case errors.Is(err, exec.ErrNotFound):
+		fmt.Fprintf(errOut, "minish: command not found: %s\n", argv[0])
+	case errors.As(err, &exitErr):
+		// A non-zero exit is the child's story, already told on its own
+		// stderr. The shell would only track it as $?.
+		// TODO: exit status tracking ($?) once the shell grows variables.
+	default:
+		fmt.Fprintf(errOut, "minish: %v\n", err)
 	}
 }
